@@ -1,5 +1,5 @@
 // Schermata a tutto schermo mostrata dopo la registrazione o quando generi un nuovo codice
-import React, { useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { View, TouchableOpacity, StyleSheet, ScrollView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Text } from '../components/Typo';

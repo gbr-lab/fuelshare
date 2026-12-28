@@ -1,5 +1,5 @@
 // Campo password con occhio mostra/nascondi. Consente incolla e gestori di password.
-import React, { useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { View, TouchableOpacity, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { TextInput } from './Typo';

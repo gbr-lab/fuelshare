@@ -1,5 +1,5 @@
 // Mostra il codice di recupero con pulsante per salvarlo/condividerlo
-import React, { useMemo } from 'react';
+import { useMemo } from 'react';
 import { View, TouchableOpacity, StyleSheet, Share } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Text } from './Typo';

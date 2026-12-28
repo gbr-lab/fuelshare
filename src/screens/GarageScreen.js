@@ -1,5 +1,4 @@
-import { useMemo } from 'react';
-import React, { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { View, TouchableOpacity, StyleSheet, SectionList, Alert, Share } from 'react-native';
 import { Text, TextInput } from '../components/Typo';
 import { Ionicons } from '@expo/vector-icons';
@@ -17,7 +16,7 @@ export default function GarageScreen({ navigation }) {
   const shared = vehicles.filter((v) => !!v.is_shared);
 
   const sections = [
-    ...(personal.length || true ? [{ title: 'Veicoli personali', data: personal }] : []),
+    { title: 'Veicoli personali', data: personal },
     { title: 'Veicoli condivisi', data: shared },
   ];
 
@@ -29,8 +28,9 @@ export default function GarageScreen({ navigation }) {
         { text: 'Annulla', style: 'cancel' },
         {
           text: 'Condividi',
-          onPress: () => {
-            const code = doShareVehicle(item.id);
+          onPress: async () => {
+            const { code, synced } = await doShareVehicle(item.id);
+            if (!synced) Alert.alert('Codice non ancora online', 'Sei offline o il cloud non risponde: il codice funzionerà per gli altri telefoni dopo la prossima sincronizzazione.');
             Share.share({ message: `Unisciti al mio veicolo "${item.name}" su FuelShare!\nCodice: ${code}\nLink: fuelshare://join/${code}` });
           },
         },
@@ -60,10 +60,10 @@ export default function GarageScreen({ navigation }) {
     }
   };
 
-  const onJoin = () => {
+  const onJoin = async () => {
     if (!joinCode.trim()) return;
     try {
-      const v = doJoinByCode(joinCode);
+      const v = await doJoinByCode(joinCode);
       Alert.alert('Fatto!', `Ora fai parte del veicolo condiviso "${v.name}".`);
       setJoinCode('');
     } catch (e) {
@@ -129,7 +129,7 @@ export default function GarageScreen({ navigation }) {
               <View style={styles.joinRow}>
                 <TextInput
                   style={styles.joinInput}
-                  placeholder="Inserisci codice (es. K7Q2XM)"
+                  placeholder="Inserisci codice (es. K7Q2XM4P)"
                   placeholderTextColor={colors.textMuted}
                   autoCapitalize="characters"
                   value={joinCode}

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { View, TouchableOpacity, StyleSheet, Modal, FlatList, ScrollView, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { BarChart } from 'react-native-gifted-charts';
@@ -340,14 +340,7 @@ const makeStyles = (colors) => StyleSheet.create({
   chartTitle: { color: colors.text, fontSize: 14, fontWeight: '700', marginBottom: spacing.md },
   chartEmpty: { color: colors.textMuted, fontSize: 13, textAlign: 'center', paddingVertical: spacing.lg },
   sectionTitle: { color: colors.textMuted, fontSize: 12, fontWeight: '700', marginBottom: spacing.sm, textTransform: 'uppercase', letterSpacing: 1 },
-  balanceCard: { backgroundColor: colors.card, borderRadius: radius.md, padding: spacing.md, marginBottom: spacing.sm, borderWidth: 1, borderColor: colors.border },
-  balanceHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: spacing.sm },
-  balanceName: { color: colors.text, fontSize: 16, fontWeight: '700' },
-  balanceValue: { fontSize: 17, fontWeight: '800' },
-  barTrack: { height: 8, backgroundColor: colors.inputBg, borderRadius: radius.full, overflow: 'hidden', marginBottom: spacing.xs },
-  barFill: { height: 8, borderRadius: radius.full, backgroundColor: colors.accent },
   balanceDetail: { color: colors.textMuted, fontSize: 12, marginTop: 4 },
-  balanceHint: { color: colors.accentText, fontSize: 13, fontWeight: '600', marginTop: spacing.sm },
   modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-start', padding: spacing.md, paddingTop: 120 },
   modalBox: { backgroundColor: colors.card, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, maxHeight: 350 },
   modalItem: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.border },

@@ -3,9 +3,9 @@
 // Fattori per modalità di guida (stime indicative: in città si consuma di più, in extraurbano meno).
 // Servono solo a RIPARTIRE i litri tra gli utenti in modo più equo: il totale dei litri dovuti
 // resta sempre km totali × consumo medio, quindi i fattori non lo gonfiano né lo riducono.
-export const MODE_FACTORS = { Urbano: 1.2, Extraurbano: 0.95, Autostrada: 1.1, Misto: 1.0 };
+const MODE_FACTORS = { Urbano: 1.2, Extraurbano: 0.95, Autostrada: 1.1, Misto: 1.0 };
 
-export function modeFactor(mode) {
+function modeFactor(mode) {
   return MODE_FACTORS[mode] ?? 1.0;
 }
 

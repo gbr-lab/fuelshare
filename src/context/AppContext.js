@@ -1,5 +1,6 @@
 // Contesto globale: sessione, veicoli (privati + condivisi), dati, azioni
-import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import { AppState } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
@@ -18,7 +19,15 @@ import {
   cleanupDeletedSharedVehicles,
   getTripsByVehicle, createTrip, getRefuelsByVehicle, createRefuel,
   deleteTripsByIds, deleteRefuelsByIds, clearAllUserData, deleteUserAccount, getModels,
+  getUserByCloudId, linkCloudId, unlinkCloudId, promoteCloudUser,
 } from '../db/database';
+import { CLOUD_CONFIGURED } from '../config';
+import {
+  cloudSession, cloudSignOut, cloudSignUp, cloudConfirmSignup, cloudResendSignup, cloudSignIn, cloudVerifyMfa,
+  cloudSendRecovery, cloudRecoverVerify, cloudUpdatePassword, cloudJoinByCode, cloudDeleteAccount,
+  cloudEmailChangeStart, cloudEmailChangeConfirm, cloudEmailChangeResend, cloudPendingEmail,
+} from '../cloud/cloud';
+import { syncAll, lastSyncAt, pendingChanges } from '../cloud/sync';
 
 const AppContext = createContext(null);
 const SESSION_KEY = 'fs_session_token';
@@ -33,7 +42,10 @@ export function AppProvider({ children }) {
   const [models, setModels] = useState([]);
   const [members, setMembers] = useState([]);
   const [pendingRecoveryCode, setPendingRecoveryCode] = useState(null);
+  const [sync, setSync] = useState({ status: 'idle', at: null, error: null, pending: 0 });
   const sessionHash = useRef(null);
+  const syncTimer = useRef(null);
+  const latest = useRef({});
 
   useEffect(() => {
     initDatabase();
@@ -104,7 +116,22 @@ export function AppProvider({ children }) {
     await checkPassword(row, password, WRONG);
     await startSession(row.id);
     logAuthEvent(row.id, 'login_ok');
-    setUser(publicUser(row));
+    // Account collegato al cloud: ripristina la sessione cloud se manca (max 4 secondi, mai bloccante)
+    if (CLOUD_CONFIGURED) {
+      await Promise.race([
+        ensureCloudSession(row, password).catch(() => {}),
+        new Promise((r) => setTimeout(r, 4000)),
+      ]);
+    }
+    setUser(publicUser(getUserById(row.id)));
+  };
+
+  // La sessione cloud deve appartenere all'utente che ha appena fatto login (un telefono, più profili)
+  const ensureCloudSession = async (row, password) => {
+    const s = await cloudSession();
+    if (s && row.cloud_id && s.user.id === row.cloud_id) return;
+    if (s) await cloudSignOut();
+    if (row.cloud_id) await cloudSignIn(row.email, password); // se serve il 2° fattore, lo chiede la schermata Cloud
   };
 
   const register = async (name, email, password) => {
@@ -125,17 +152,58 @@ export function AppProvider({ children }) {
     sessionHash.current = null;
     try { await SecureStore.deleteItemAsync(SESSION_KEY); } catch (e) {}
     if (user) logAuthEvent(user.id, 'logout');
-    setUser(null); setPendingRecoveryCode(null); setVehicles([]); setActiveVehicleIdState(null); setTrips([]); setRefuels([]); setMembers([]);
+    clearTimeout(syncTimer.current);
+    await cloudSignOut();
+    resetState();
     await AsyncStorage.removeItem('last_vehicle_id');
   };
 
+  const resetState = () => {
+    setUser(null); setPendingRecoveryCode(null); setVehicles([]); setActiveVehicleIdState(null);
+    setTrips([]); setRefuels([]); setMembers([]); setSync({ status: 'idle', at: null, error: null, pending: 0 });
+  };
+
   // Azioni sensibili: richiedono SEMPRE la password attuale (ri-autenticazione)
-  const changeEmail = async (newEmail, password) => {
-    await checkPassword(getUserById(user.id), password, 'Password errata.');
+  const startChangeEmail = async (newEmail, password) => {
+    const row = getUserById(user.id);
     const err = validateEmail(newEmail);
     if (err) throw new Error(err);
-    const updated = updateUserEmail(user.id, newEmail);
-    logAuthEvent(user.id, 'email_changed');
+    const target = normalizeEmail(newEmail);
+    if (target === row.email) throw new Error('È già la tua email attuale.');
+    await checkPassword(row, password, 'Password errata.');
+    if (getUserByEmail(target)) throw new Error('Non è possibile usare questo indirizzo email.');
+    if (!row.cloud_id) { applyNewEmail(row.id, target); return { completed: true, verified: false }; }
+    await requireCloudSession(row);
+    const { completed } = await cloudEmailChangeStart(target);
+    logAuthEvent(row.id, 'email_change_requested');
+    if (completed) applyNewEmail(row.id, target); // solo se nel pannello la conferma email è disattivata
+    return { completed, verified: false, target };
+  };
+  const confirmChangeEmail = async ({ target, currentCode, targetCode, done }) => {
+    const row = getUserById(user.id);
+    await requireCloudSession(row);
+    const { needsMfa } = await cloudEmailChangeConfirm({ current: row.email, target, currentCode, targetCode, done });
+    applyNewEmail(row.id, target);
+    return { needsMfa, verified: true };
+  };
+  const resendChangeEmail = async () => {
+    const row = getUserById(user.id);
+    await requireCloudSession(row);
+    await cloudEmailChangeResend(row.email);
+  };
+  const pendingChangeEmail = async () => {
+    const row = getUserById(user.id);
+    const s = await cloudSession();
+    return s && s.user.id === row.cloud_id ? cloudPendingEmail() : null;
+  };
+  const requireCloudSession = async (row) => {
+    const s = await cloudSession();
+    if (!s || s.user.id !== row.cloud_id) throw new Error('Riconnettiti al cloud (Profilo > Cloud) prima di cambiare l\'email.');
+  };
+  const applyNewEmail = (userId, email) => {
+    const updated = updateUserEmail(userId, email);
+    deleteSessionsForUser(userId, sessionHash.current); // chiude tutte le altre sessioni
+    logAuthEvent(userId, 'email_changed');
     setUser(publicUser(updated));
   };
 
@@ -145,18 +213,26 @@ export function AppProvider({ children }) {
     if (oldPassword === newPassword) throw new Error('La nuova password deve essere diversa da quella attuale.');
     const err = validatePassword(newPassword, { email: row.email, name: row.name });
     if (err) throw new Error(err);
+    if (row.cloud_id) { // prima il cloud: se fallisce, la password locale non cambia e i due non si disallineano
+      const s = await cloudSession();
+      if (!s || s.user.id !== row.cloud_id) throw new Error('Riconnettiti al cloud (Profilo > Cloud) prima di cambiare la password.');
+      await cloudUpdatePassword(newPassword);
+    }
     updateUserPassword(user.id, await hashPassword(newPassword));
     deleteSessionsForUser(user.id, sessionHash.current); // chiude tutte le altre sessioni
     logAuthEvent(user.id, 'password_changed');
   };
 
   const deleteAccount = async (password) => {
-    await checkPassword(getUserById(user.id), password, 'Password errata.');
+    const row = getUserById(user.id);
+    await checkPassword(row, password, 'Password errata.');
+    if (row.cloud_id) await cloudDeleteAccount(); // serve internet: così non restano dati orfani nel cloud
+    clearTimeout(syncTimer.current);
     deleteSessionsForUser(user.id);
     deleteUserAccount(user.id);
     sessionHash.current = null;
     try { await SecureStore.deleteItemAsync(SESSION_KEY); } catch (e) {}
-    setUser(null); setPendingRecoveryCode(null); setVehicles([]); setActiveVehicleIdState(null); setTrips([]); setRefuels([]); setMembers([]);
+    resetState();
     await AsyncStorage.removeItem('last_vehicle_id');
   };
 
@@ -193,6 +269,97 @@ export function AppProvider({ children }) {
     return fresh;
   };
 
+  // ---------- ACCOUNT CLOUD ----------
+  const startLocalSession = async (rowId) => {
+    deleteSessionsForUser(rowId);
+    await startSession(rowId);
+    setUser(publicUser(getUserById(rowId)));
+  };
+
+  // Registrazione cloud: 1) invio del codice via email, 2) conferma del codice
+  const registerCloudStart = async (name, email, password) => {
+    const err = validateName(name) || validateEmail(email) || validatePassword(password, { email, name });
+    if (err) throw new Error(err);
+    if (getUserByEmail(email)) throw new Error('Impossibile registrare questa email. Prova ad accedere.');
+    return cloudSignUp(normalizeEmail(email), password, name.trim());
+  };
+  const registerCloudResend = (email) => cloudResendSignup(normalizeEmail(email));
+  const registerCloudFinish = async (name, email, password, code) => {
+    const cloudUser = code ? await cloudConfirmSignup(normalizeEmail(email), code) : (await cloudSession())?.user;
+    if (!cloudUser) throw new Error('Codice non valido o scaduto.');
+    const row = createUser(name.trim(), normalizeEmail(email), await hashPassword(password));
+    linkCloudId(row.id, cloudUser.id);
+    logAuthEvent(row.id, 'register');
+    await startSession(row.id);
+    setUser(publicUser(getUserById(row.id)));
+  };
+
+  // Accesso con account cloud (anche su un telefono nuovo). Il secondo fattore, se attivo, si chiede dopo.
+  const cloudLoginStart = (email, password) => cloudSignIn(normalizeEmail(email), password);
+  const finishCloudLogin = async (email, password) => {
+    const s = await cloudSession();
+    if (!s) throw new Error('Accesso cloud non riuscito.');
+    const em = normalizeEmail(s.user.email || email);
+    const meta = String(s.user.user_metadata?.name || '').trim().slice(0, 60) || em.split('@')[0];
+    let row = getUserByCloudId(s.user.id);
+    const other = getUserByEmail(em);
+    if (other && other.id !== row?.id) {
+      await cloudSignOut();
+      throw new Error('Su questo telefono esiste già un account offline con questa email: accedi con quello e collegalo al cloud da Profilo > Cloud.');
+    }
+    const hash = await hashPassword(password);
+    if (row) row = promoteCloudUser(row.id, row.password_hash === '!' ? meta : row.name, em, hash);
+    else { row = createUser(meta, em, hash); linkCloudId(row.id, s.user.id); }
+    logAuthEvent(row.id, 'login_ok');
+    await startLocalSession(row.id);
+  };
+
+  // Password dimenticata (cloud): codice via email -> eventuale 2° fattore -> nuova password
+  const cloudRecoveryStart = (email) => cloudSendRecovery(normalizeEmail(email));
+  const cloudRecoveryVerify = (email, code) => cloudRecoverVerify(normalizeEmail(email), code);
+  const cloudRecoveryFinish = async (email, newPassword) => {
+    const err = validatePassword(newPassword, { email });
+    if (err) throw new Error(err);
+    await cloudUpdatePassword(newPassword);
+    await finishCloudLogin(email, newPassword);
+    const row = getUserByEmail(email);
+    if (row) logAuthEvent(row.id, 'password_reset');
+  };
+
+  // Collega l'account locale attuale al cloud (Profilo > Cloud)
+  const cloudLinkStart = async (password, mode) => {
+    const row = getUserById(user.id);
+    await checkPassword(row, password, 'Password errata.');
+    if (mode === 'new') return cloudSignUp(row.email, password, row.name);
+    return { confirmed: true, ...(await cloudSignIn(row.email, password)) };
+  };
+  const cloudLinkFinish = async (code) => {
+    const row = getUserById(user.id);
+    if (code) await cloudConfirmSignup(row.email, code);
+    const s = await cloudSession();
+    if (!s) throw new Error('Codice non valido o scaduto.');
+    linkCloudId(row.id, s.user.id);
+    logAuthEvent(row.id, 'cloud_linked');
+    setUser(publicUser(getUserById(row.id)));
+  };
+  const cloudSecondFactor = (factorId, code) => cloudVerifyMfa(factorId, code);
+  // Sessione cloud scaduta o senza 2° fattore: si riconnette con la password locale
+  const cloudReconnect = async (password) => {
+    const row = getUserById(user.id);
+    await checkPassword(row, password, 'Password errata.');
+    const s = await cloudSession();
+    if (s && s.user.id !== row.cloud_id) await cloudSignOut();
+    return cloudSignIn(row.email, password);
+  };
+  const cloudUnlink = async () => {
+    clearTimeout(syncTimer.current);
+    await cloudSignOut();
+    unlinkCloudId(user.id);
+    logAuthEvent(user.id, 'cloud_unlinked');
+    setUser(publicUser(getUserById(user.id)));
+    setSync({ status: 'idle', at: null, error: null, pending: 0 });
+  };
+
   const securityEvents = () => (user ? getAuthEvents(user.id, 10) : []);
 
   // ---------- DATA ----------
@@ -218,30 +385,92 @@ export function AppProvider({ children }) {
   }, [activeVehicleId]);
 
   useEffect(() => { refreshData(); }, [refreshData]);
+  latest.current = { refreshVehicles, refreshData };
 
-  const addVehicle = (data) => { createVehicle({ ...data, userOwnerId: user.id }); refreshVehicles(); };
-  const addTrip = (data) => { createTrip({ ...data, vehicleId: activeVehicleId, userId: user.id }); refreshData(); };
-  const addRefuel = (data) => { createRefuel({ ...data, vehicleId: activeVehicleId, userId: user.id }); refreshVehicles(); refreshData(); };
-  const doShareVehicle = (vehicleId) => shareVehicle(vehicleId);
-  const doJoinByCode = (code) => { const v = joinVehicleByCode(code, user.id); refreshVehicles(); return v; };
+  // ---------- SINCRONIZZAZIONE ----------
+  const syncNow = useCallback(async () => {
+    if (!CLOUD_CONFIGURED || !user?.cloud_linked) return null;
+    setSync((s) => ({ ...s, status: 'syncing' }));
+    try {
+      // Email cambiata altrove (altro telefono o pannello): allinea quella locale
+      const me = getUserById(user.id);
+      const s = await cloudSession();
+      const cloudEmail = s?.user.id === me.cloud_id ? normalizeEmail(s.user.email || '') : '';
+      if (cloudEmail && cloudEmail !== me.email && !getUserByEmail(cloudEmail)) applyNewEmail(me.id, cloudEmail);
+      const r = await syncAll(getUserById(user.id));
+      setSync({ status: r.failed ? 'warn' : 'ok', at: r.at, error: null, pending: pendingChanges() });
+      latest.current.refreshVehicles(); latest.current.refreshData();
+      return r;
+    } catch (e) {
+      setSync((s) => ({ ...s, status: e.kind || 'error', error: e.message, pending: pendingChanges() }));
+      return null;
+    }
+  }, [user]);
 
-  const doRemoveVehicle = (vehicleId) => { removeVehicle(vehicleId, user.id); refreshVehicles(); };
+  // piccola attesa: raggruppa più modifiche ravvicinate in una sola sincronizzazione
+  const scheduleSync = () => {
+    if (!user?.cloud_linked) return;
+    clearTimeout(syncTimer.current);
+    syncTimer.current = setTimeout(() => { syncNow(); }, 1500);
+  };
 
-  const deleteSelected = (tripIds, refuelIds) => { deleteTripsByIds(tripIds); deleteRefuelsByIds(refuelIds); refreshData(); };
-  const clearAll = () => { clearAllUserData(user.id); refreshVehicles(); refreshData(); };
+  useEffect(() => {
+    if (!user?.cloud_linked) return undefined;
+    setSync((s) => ({ ...s, at: lastSyncAt(user.id), pending: pendingChanges() }));
+    syncNow();
+    const sub = AppState.addEventListener('change', (st) => { if (st === 'active') syncNow(); });
+    return () => { sub.remove(); clearTimeout(syncTimer.current); };
+  }, [user?.id, user?.cloud_linked, syncNow]);
+
+  const addVehicle = (data) => { createVehicle({ ...data, userOwnerId: user.id }); refreshVehicles(); scheduleSync(); };
+  const addTrip = (data) => { createTrip({ ...data, vehicleId: activeVehicleId, userId: user.id }); refreshData(); scheduleSync(); };
+  const addRefuel = (data) => { createRefuel({ ...data, vehicleId: activeVehicleId, userId: user.id }); refreshVehicles(); refreshData(); scheduleSync(); };
+
+  // Genera il codice e, se l'account è collegato al cloud, lo pubblica subito (gli altri devono poterlo usare)
+  const doShareVehicle = async (vehicleId) => {
+    const code = shareVehicle(vehicleId);
+    refreshVehicles();
+    const synced = user.cloud_linked ? !!(await syncNow()) : true;
+    return { code, synced };
+  };
+
+  // Unisciti con codice: prima il cloud (altri telefoni), poi i veicoli presenti su questo telefono
+  const doJoinByCode = async (code) => {
+    const clean = String(code || '').trim().toUpperCase();
+    let cloudErr = null;
+    if (user.cloud_linked) {
+      try { await cloudJoinByCode(clean); await syncNow(); } catch (e) { cloudErr = e; }
+    }
+    try {
+      const v = joinVehicleByCode(clean, user.id);
+      refreshVehicles(); scheduleSync();
+      return v;
+    } catch (e) {
+      throw cloudErr || e;
+    }
+  };
+
+  const doRemoveVehicle = (vehicleId) => { removeVehicle(vehicleId, user.id); refreshVehicles(); scheduleSync(); };
+
+  const deleteSelected = (tripIds, refuelIds) => { deleteTripsByIds(tripIds); deleteRefuelsByIds(refuelIds); refreshData(); scheduleSync(); };
+  const clearAll = () => { clearAllUserData(user.id); refreshVehicles(); refreshData(); scheduleSync(); };
 
   const importRows = (t, r) => {
     for (const x of t) createTrip({ ...x, vehicleId: activeVehicleId, userId: user.id });
     for (const x of r) createRefuel({ ...x, vehicleId: activeVehicleId, userId: user.id });
-    refreshVehicles(); refreshData();
+    refreshVehicles(); refreshData(); scheduleSync();
   };
 
   const activeVehicle = vehicles.find((v) => v.id === activeVehicleId) || null;
 
   return (
     <AppContext.Provider value={{
-      loading, user, login, register, logout, changeEmail, changePassword, deleteAccount, securityEvents,
+      loading, user, login, register, logout, startChangeEmail, confirmChangeEmail, resendChangeEmail, pendingChangeEmail, changePassword, deleteAccount, securityEvents,
       pendingRecoveryCode, ackRecoveryCode, regenerateRecoveryCode, resetPasswordWithCode,
+      cloudAvailable: CLOUD_CONFIGURED, sync, syncNow,
+      registerCloudStart, registerCloudFinish, registerCloudResend, cloudLoginStart, cloudSecondFactor, finishCloudLogin,
+      cloudRecoveryStart, cloudRecoveryVerify, cloudRecoveryFinish,
+      cloudLinkStart, cloudLinkFinish, cloudReconnect, cloudUnlink,
       vehicles, activeVehicle, activeVehicleId, setActiveVehicleId,
       addVehicle, doShareVehicle, doJoinByCode, doRemoveVehicle,
       trips, refuels, members, addTrip, addRefuel, refreshData,

@@ -1,5 +1,4 @@
 // Barra che mostra la robustezza della password mentre si digita
-import React from 'react';
 import { View } from 'react-native';
 import { Text } from './Typo';
 import { useTheme } from '../context/ThemeContext';

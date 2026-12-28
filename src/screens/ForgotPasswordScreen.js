@@ -1,6 +1,6 @@
 // Recupero password: email + codice di recupero + nuova password
-import React, { useMemo, useState } from 'react';
-import { View, TouchableOpacity, StyleSheet, ScrollView, Alert, ActivityIndicator } from 'react-native';
+import { useMemo, useState } from 'react';
+import { TouchableOpacity, StyleSheet, ScrollView, Alert, ActivityIndicator } from 'react-native';
 import { Text, TextInput } from '../components/Typo';
 import PasswordField from '../components/PasswordField';
 import StrengthMeter from '../components/StrengthMeter';
@@ -12,7 +12,7 @@ import { spacing, radius } from '../theme';
 export default function ForgotPasswordScreen({ navigation }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { resetPasswordWithCode } = useApp();
+  const { resetPasswordWithCode, cloudAvailable } = useApp();
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
   const [pwd, setPwd] = useState('');
@@ -34,7 +34,7 @@ export default function ForgotPasswordScreen({ navigation }) {
 
   if (newCode) {
     return (
-      <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+      <ScrollView style={styles.container} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <Text style={styles.title}>Password aggiornata</Text>
         <Text style={styles.sub}>
           Il vecchio codice non vale più. Ecco il tuo NUOVO codice di recupero: salvalo, non verrà mostrato di nuovo.
@@ -51,7 +51,7 @@ export default function ForgotPasswordScreen({ navigation }) {
     <ScrollView style={styles.container} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       <Text style={styles.title}>Password dimenticata</Text>
       <Text style={styles.sub}>
-        Inserisci la tua email, il codice di recupero che hai ricevuto alla registrazione e scegli una nuova password.
+        Account solo offline: inserisci la tua email, il codice di recupero che hai ricevuto alla registrazione e scegli una nuova password.
       </Text>
       <TextInput style={styles.input} placeholder="Email" placeholderTextColor={colors.textMuted} autoCapitalize="none" autoCorrect={false} keyboardType="email-address" autoComplete="email" maxLength={254} value={email} onChangeText={setEmail} />
       <TextInput style={styles.input} placeholder="Codice di recupero (XXXX-XXXX-…)" placeholderTextColor={colors.textMuted} autoCapitalize="characters" autoCorrect={false} spellCheck={false} maxLength={30} value={code} onChangeText={setCode} />
@@ -60,9 +60,14 @@ export default function ForgotPasswordScreen({ navigation }) {
       <TouchableOpacity style={[styles.button, busy && { opacity: 0.6 }]} onPress={onReset} disabled={busy}>
         {busy ? <ActivityIndicator color="#121417" /> : <Text style={styles.buttonText}>Reimposta password</Text>}
       </TouchableOpacity>
+      {cloudAvailable && (
+        <TouchableOpacity onPress={() => navigation.navigate('CloudLogin', { start: 'forgot' })}>
+          <Text style={styles.link}>Hai un account cloud? Recupera via email</Text>
+        </TouchableOpacity>
+      )}
       <Text style={styles.note}>
-        Hai perso anche il codice? Senza server non è possibile verificare la tua identità: l'account resta accessibile solo
-        con la password. Con la sincronizzazione cloud (fase successiva) il recupero avverrà via email.
+        Hai perso anche il codice e l'account non è collegato al cloud? Senza server non è possibile verificare la tua identità:
+        l'account resta accessibile solo con la password.
       </Text>
       <TouchableOpacity onPress={() => navigation.goBack()}>
         <Text style={styles.link}>Torna al login</Text>

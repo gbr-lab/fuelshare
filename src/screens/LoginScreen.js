@@ -1,6 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useMemo } from 'react';
-import React, { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { View, TouchableOpacity, StyleSheet, KeyboardAvoidingView, Platform, Alert, ActivityIndicator } from 'react-native';
 import { Text, TextInput } from '../components/Typo';
 import PasswordField from '../components/PasswordField';
@@ -11,7 +10,7 @@ import { useTheme } from '../context/ThemeContext';
 export default function LoginScreen({ navigation }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { login } = useApp();
+  const { login, cloudAvailable } = useApp();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
@@ -57,6 +56,12 @@ export default function LoginScreen({ navigation }) {
       <TouchableOpacity onPress={() => navigation.navigate('ForgotPassword')}>
         <Text style={styles.link}>Password dimenticata?</Text>
       </TouchableOpacity>
+
+      {cloudAvailable && (
+        <TouchableOpacity onPress={() => navigation.navigate('CloudLogin')}>
+          <Text style={styles.link}>Hai un account cloud su un altro telefono? <Text style={styles.linkBold}>Accedi con il cloud</Text></Text>
+        </TouchableOpacity>
+      )}
 
       <TouchableOpacity onPress={() => navigation.navigate('Register')}>
         <Text style={styles.link}>Non hai un account? <Text style={styles.linkBold}>Registrati</Text></Text>

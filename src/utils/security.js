@@ -11,7 +11,7 @@ export const MAX_PASSWORD_LENGTH = 128;  // limite alto: solo per evitare abusi 
 // scrypt: N = costo CPU/memoria (2^15 = 32 MiB), r = dimensione blocco, p = parallelismo.
 // I valori sono salvati dentro ogni hash: in futuro puoi alzarli e gli hash vecchi
 // vengono aggiornati automaticamente al primo login corretto.
-export const SCRYPT = { N: 2 ** 15, r: 8, p: 1, dkLen: 32 };
+const SCRYPT = { N: 2 ** 15, r: 8, p: 1, dkLen: 32 };
 
 export const SESSION_IDLE_MS = 14 * 24 * 3600 * 1000;      // scade dopo 14 giorni di inattività
 export const SESSION_ABSOLUTE_MS = 90 * 24 * 3600 * 1000;  // e comunque dopo 90 giorni
@@ -20,12 +20,12 @@ export const SESSION_ABSOLUTE_MS = 90 * 24 * 3600 * 1000;  // e comunque dopo 90
 // Utility
 // ---------------------------------------------------------------------------
 const HEX = '0123456789abcdef';
-export function bytesToHex(bytes) {
+function bytesToHex(bytes) {
   let s = '';
   for (let i = 0; i < bytes.length; i++) s += HEX[bytes[i] >> 4] + HEX[bytes[i] & 15];
   return s;
 }
-export function hexToBytes(hex) {
+function hexToBytes(hex) {
   const out = new Uint8Array(hex.length / 2);
   for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.substr(i * 2, 2), 16);
   return out;
@@ -53,19 +53,26 @@ function prepare(password) {
   try { return utf8Bytes(password.normalize('NFKC')); } catch { return utf8Bytes(password); }
 }
 
+export const uuid = () => Crypto.randomUUID();
 export const sha256Hex = (s) => Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, s);
 
 // ---------------------------------------------------------------------------
 // Hash password: scrypt + salt casuale per utente. Formato: scrypt$N$r$p$salt$hash
 // ---------------------------------------------------------------------------
+// scrypt occupa il thread JS per qualche secondo: prima si lascia disegnare l'indicatore di caricamento
+const slowHash = async (...args) => {
+  await new Promise((r) => setTimeout(r, 50));
+  return scryptAsync(...args);
+};
+
 export async function hashPassword(password) {
   const salt = Crypto.getRandomBytes(16);
   const { N, r, p, dkLen } = SCRYPT;
-  const dk = await scryptAsync(prepare(password), salt, { N, r, p, dkLen, asyncTick: 10 });
+  const dk = await slowHash(prepare(password), salt, { N, r, p, dkLen, asyncTick: 10 });
   return `scrypt$${N}$${r}$${p}$${bytesToHex(salt)}$${bytesToHex(dk)}`;
 }
 
-export function isLegacyHash(stored) { return !stored.startsWith('scrypt$'); }
+function isLegacyHash(stored) { return !stored.startsWith('scrypt$'); }
 
 export function needsRehash(stored) {
   if (isLegacyHash(stored)) return true;
@@ -79,7 +86,7 @@ export async function verifyPassword(password, stored) {
     return safeEqual(await sha256Hex(password), stored);
   }
   const [, N, r, p, saltHex, hashHex] = stored.split('$');
-  const dk = await scryptAsync(prepare(password), hexToBytes(saltHex), {
+  const dk = await slowHash(prepare(password), hexToBytes(saltHex), {
     N: Number(N), r: Number(r), p: Number(p), dkLen: hashHex.length / 2, asyncTick: 10,
   });
   return safeEqual(bytesToHex(dk), hashHex);
@@ -184,13 +191,13 @@ export function lockDurationMs(failedAttempts) {
 // viene rigenerato a ogni recupero. Gli errori contano nel blocco anti-brute-force.
 // ---------------------------------------------------------------------------
 const RECOVERY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-export const RECOVERY_LENGTH = 20;
+const RECOVERY_LENGTH = 20;
 
 export function generateRecoveryCode() {
   const raw = secureRandomCode(RECOVERY_ALPHABET, RECOVERY_LENGTH);
   return raw.match(/.{4}/g).join('-'); // XXXX-XXXX-XXXX-XXXX-XXXX
 }
-export function normalizeRecoveryCode(code) {
+function normalizeRecoveryCode(code) {
   return String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
 export async function hashRecoveryCode(code) {

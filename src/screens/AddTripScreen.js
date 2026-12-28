@@ -1,5 +1,4 @@
-import { useMemo } from 'react';
-import React, { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { View, TouchableOpacity, StyleSheet, ScrollView, Alert } from 'react-native';
 import { Text, TextInput } from '../components/Typo';
 import { useApp } from '../context/AppContext';

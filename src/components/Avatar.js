@@ -1,5 +1,4 @@
 // Cerchietto con l'iniziale del nome, colorato in modo stabile per utente
-import React from 'react';
 import { View } from 'react-native';
 import { Text } from './Typo';
 import { userColor } from '../theme';

@@ -1,5 +1,4 @@
-import { useMemo } from 'react';
-import React, { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { View, TouchableOpacity, StyleSheet, SectionList, Alert } from 'react-native';
 import { Text } from '../components/Typo';
 import { Ionicons } from '@expo/vector-icons';

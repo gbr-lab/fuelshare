@@ -41,7 +41,7 @@ export const fonts = {
 };
 
 // Colori per distinguere gli utenti (stesso utente = stesso colore ovunque)
-export const userPalette = ['#3B82F6', '#A855F7', '#EC4899', '#14B8A6', '#F97316', '#84CC16', '#06B6D4', '#EF4444'];
+const userPalette = ['#3B82F6', '#A855F7', '#EC4899', '#14B8A6', '#F97316', '#84CC16', '#06B6D4', '#EF4444'];
 export function userColor(userId) {
   return userPalette[Math.abs(Number(userId) || 0) % userPalette.length];
 }

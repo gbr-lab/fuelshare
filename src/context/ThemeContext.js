@@ -1,5 +1,5 @@
 // Gestione del tema: 'light' (predefinito), 'dark' oppure 'system' (segue il telefono)
-import React, { createContext, useContext, useEffect, useMemo, useState, useCallback } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState, useCallback } from 'react';
 import { useColorScheme } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { lightColors, darkColors } from '../theme';

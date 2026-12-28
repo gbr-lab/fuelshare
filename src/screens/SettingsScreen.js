@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { View, TouchableOpacity, StyleSheet, ScrollView, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { Text, TextInput } from '../components/Typo';
+import { Text } from '../components/Typo';
+import EmailChangeCard from '../components/EmailChangeCard';
 import PasswordField from '../components/PasswordField';
 import StrengthMeter from '../components/StrengthMeter';
 import { useApp } from '../context/AppContext';
@@ -16,20 +17,20 @@ const THEME_OPTIONS = [
 
 const EVENT_LABEL = {
   login_ok: 'Accesso effettuato', login_fail: 'Tentativo di accesso fallito', logout: 'Uscita dall\'account',
-  register: 'Account creato', password_reset: 'Password reimpostata con codice', reset_fail: 'Recupero password fallito', recovery_regenerated: 'Nuovo codice di recupero', password_changed: 'Password cambiata', email_changed: 'Email cambiata',
+  register: 'Account creato', password_reset: 'Password reimpostata con codice', reset_fail: 'Recupero password fallito', recovery_regenerated: 'Nuovo codice di recupero', password_changed: 'Password cambiata', email_changed: 'Email cambiata', email_change_requested: 'Cambio email richiesto',
+  cloud_linked: 'Cloud collegato', cloud_unlinked: 'Cloud scollegato',
 };
 const EVENT_ICON = {
   login_ok: 'log-in-outline', login_fail: 'warning-outline', logout: 'log-out-outline',
-  register: 'person-add-outline', password_reset: 'key-outline', reset_fail: 'warning-outline', recovery_regenerated: 'refresh-outline', password_changed: 'key-outline', email_changed: 'mail-outline',
+  register: 'person-add-outline', password_reset: 'key-outline', reset_fail: 'warning-outline', recovery_regenerated: 'refresh-outline', password_changed: 'key-outline', email_changed: 'mail-outline', email_change_requested: 'mail-unread-outline',
+  cloud_linked: 'cloud-done-outline', cloud_unlinked: 'cloud-offline-outline',
 };
 
-export default function SettingsScreen() {
+export default function SettingsScreen({ navigation }) {
   const { colors, mode, setMode } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { user, logout, changeEmail, changePassword, deleteAccount, securityEvents, regenerateRecoveryCode } = useApp();
+  const { user, logout, changePassword, deleteAccount, securityEvents, regenerateRecoveryCode, cloudAvailable, sync } = useApp();
 
-  const [newEmail, setNewEmail] = useState('');
-  const [emailPwd, setEmailPwd] = useState('');
   const [oldPwd, setOldPwd] = useState('');
   const [newPwd, setNewPwd] = useState('');
   const [delPwd, setDelPwd] = useState('');
@@ -55,7 +56,7 @@ export default function SettingsScreen() {
   };
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={{ padding: spacing.md, paddingBottom: spacing.xl }}>
+    <ScrollView keyboardShouldPersistTaps="handled" style={styles.container} contentContainerStyle={{ padding: spacing.md, paddingBottom: spacing.xl }}>
       {/* Info account */}
       <View style={styles.card}>
         <View style={styles.infoRow}>
@@ -63,9 +64,22 @@ export default function SettingsScreen() {
           <View>
             <Text style={styles.name}>{user.name}</Text>
             <Text style={styles.email}>{user.email}</Text>
+            <Text style={styles.email}>{user.cloud_linked ? 'Email verificata' : 'Email non verificata (account offline)'}</Text>
           </View>
         </View>
       </View>
+
+      {/* Cloud */}
+      {cloudAvailable && (
+        <TouchableOpacity style={[styles.card, styles.cloudRow]} onPress={() => navigation.navigate('Cloud')} activeOpacity={0.8}>
+          <Ionicons name={user.cloud_linked ? 'cloud-done-outline' : 'cloud-upload-outline'} size={26} color={colors.accentText} />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.name}>Cloud e sicurezza</Text>
+            <Text style={styles.email}>{user.cloud_linked ? (sync.status === 'ok' ? 'Collegato e sincronizzato' : 'Collegato') : 'Non collegato: attiva backup e condivisione'}</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+        </TouchableOpacity>
+      )}
 
       {/* Aspetto */}
       <Text style={styles.sectionTitle}>Aspetto</Text>
@@ -83,13 +97,7 @@ export default function SettingsScreen() {
 
       {/* Cambio email */}
       <Text style={styles.sectionTitle}>Cambia email</Text>
-      <View style={styles.card}>
-        <TextInput style={styles.input} placeholder="Nuova email" placeholderTextColor={colors.textMuted} autoCapitalize="none" autoCorrect={false} keyboardType="email-address" autoComplete="email" maxLength={254} value={newEmail} onChangeText={setNewEmail} />
-        <PasswordField style={styles.pwdField} value={emailPwd} onChangeText={setEmailPwd} placeholder="Conferma con la tua password" />
-        <TouchableOpacity style={styles.btn} onPress={() => run(() => changeEmail(newEmail, emailPwd), 'Email aggiornata.', () => { setNewEmail(''); setEmailPwd(''); })}>
-          <Text style={styles.btnText}>Aggiorna email</Text>
-        </TouchableOpacity>
-      </View>
+      <EmailChangeCard styles={styles} colors={colors} navigation={navigation} onDone={refreshEvents} />
 
       {/* Cambio password */}
       <Text style={styles.sectionTitle}>Cambia password</Text>
@@ -102,7 +110,8 @@ export default function SettingsScreen() {
         </TouchableOpacity>
       </View>
 
-      {/* Recupero password */}
+      {/* Recupero password (solo account offline: quelli cloud recuperano via email) */}
+      {!user.cloud_linked && (<>
       <Text style={styles.sectionTitle}>Recupero password</Text>
       <View style={styles.card}>
         <Text style={styles.hint}>
@@ -115,6 +124,7 @@ export default function SettingsScreen() {
           <Text style={styles.btnText}>{user.has_recovery ? 'Genera nuovo codice' : 'Genera codice di recupero'}</Text>
         </TouchableOpacity>
       </View>
+      </>)}
 
       {/* Attività di sicurezza */}
       <Text style={styles.sectionTitle}>Attività di sicurezza recente</Text>
@@ -134,6 +144,10 @@ export default function SettingsScreen() {
       <Text style={styles.sectionTitle}>Sessione</Text>
       <TouchableOpacity style={[styles.btn, { backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }]} onPress={logout}>
         <Text style={[styles.btnText, { color: colors.text }]}>Esci dall'account</Text>
+      </TouchableOpacity>
+
+      <TouchableOpacity onPress={() => navigation.navigate('Privacy')} style={{ paddingVertical: spacing.md }}>
+        <Text style={{ color: colors.accentText, fontWeight: '700', textAlign: 'center' }}>Informativa sulla privacy</Text>
       </TouchableOpacity>
 
       {/* Zona pericolosa */}
@@ -158,6 +172,7 @@ export default function SettingsScreen() {
 const makeStyles = (colors) => StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
   card: { backgroundColor: colors.card, borderRadius: radius.md, padding: spacing.md, borderWidth: 1, borderColor: colors.border, marginBottom: spacing.sm },
+  cloudRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   infoRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   name: { color: colors.text, fontSize: 18, fontWeight: '800' },
   email: { color: colors.textMuted, fontSize: 13, marginTop: 2 },

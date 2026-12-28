@@ -1,4 +1,4 @@
-FuelShare è un'app mobile Expo / React Native (JavaScript, non TypeScript), 100% offline con database SQLite locale. Dare priorità a pattern mobile-first, prestazioni e compatibilità Android (target principale).
+FuelShare è un'app mobile Expo / React Native (JavaScript, non TypeScript), offline-first con database SQLite locale e cloud opzionale (Supabase). Dare priorità a pattern mobile-first, prestazioni e compatibilità Android (target principale).
 
 ## Expo cambia spesso — non fidarti della memoria
 
@@ -26,18 +26,27 @@ Non esistono script di lint né di typecheck (nessun TypeScript/ESLint configura
 
 - `index.js` → `App.js`: provider (`SafeAreaProvider` → `ThemeProvider` → `AppProvider`) e navigazione.
 - **Navigazione: React Navigation** (`@react-navigation/native` + `native-stack`), NON Expo Router. Non esiste `src/app/`.
-  - `AuthStack`: Login / Register / ForgotPassword (utente non autenticato).
-  - `MainStack`: `Tabs` + schermate modali (Settings, AddVehicle, AddTrip, AddRefuel, SelectiveClear).
+  - `AuthStack`: Login / Register / ForgotPassword / CloudLogin (utente non autenticato).
+  - `MainStack`: `Tabs` + schermate modali (Settings, Cloud, AddVehicle, AddTrip, AddRefuel, SelectiveClear).
   - `Tabs` è una `PagerView` personalizzata con barra in basso (`TABS` in `App.js`): Overview, FillUp (storico + pulsanti di registrazione), Garage, Service (export/import/pulizia dati).
 - `src/context/AppContext.js`: stato globale (utente, veicoli, viaggi, rifornimenti) e azioni; unico punto che parla con il database.
 - `src/db/database.js`: schema SQLite (`expo-sqlite`, API sincrone), migrazioni, query.
 - `src/utils/calc.js`: saldi in litri, compensazioni, statistiche mensili.
 - `src/utils/security.js`: hash password (scrypt), sessioni, codice di recupero, validazioni.
 - `src/utils/exporters.js`: export CSV/PDF e import CSV.
+- `src/config.js`: URL e chiave PUBBLICA (anon/publishable) di Supabase. Mai la service_role.
+- `src/cloud/supabase.js`: client (sessione cifrata); `cloud.js`: auth cloud (OTP email, TOTP, recupero); `sync.js`: push/pull SQLite ⇄ Supabase.
+- `supabase/schema.sql`: tabelle, RLS, funzioni (da eseguire nel SQL Editor); `supabase/GUIDA-SETUP.md`: setup gratuito; `SECURITY.md`: controlli e limiti.
 
 ## Modello dati (importante)
 
-Tutti i dati stanno nel SQLite del singolo telefono. Non c'è sincronizzazione: un "veicolo condiviso" (codice/link `fuelshare://join/CODICE`) funziona solo tra account presenti **sullo stesso dispositivo**. La sincronizzazione tra telefoni diversi è prevista nella Fase 4 (cloud, Supabase) e non è ancora implementata.
+SQLite sul telefono è la fonte primaria: l'app funziona offline. Se l'utente collega un account cloud (`users.cloud_id`), `sync.js` sincronizza con Supabase:
+
+- ogni veicolo/viaggio/rifornimento ha `uuid` (id globale) e `dirty` (da inviare); le cancellazioni passano da `sync_tombstones` e sul server sono "morbide" (`deleted = true`);
+- il pull usa un cursore per tabella basato su `updated_at` deciso dal server; in conflitto vince la modifica locale non ancora inviata;
+- chi condivide un veicolo ma non ha mai usato questo telefono è un utente "segnaposto" (`<cloudId>@cloud.invalid`, `password_hash = '!'`, nessun login possibile);
+- la sicurezza dei dati cloud sta nelle policy RLS di `supabase/schema.sql`: ogni modifica a tabelle o regole va fatta lì e nel codice insieme.
+- senza cloud (`CLOUD_CONFIGURED` false in `src/config.js`) tutto resta locale.
 
 ## Build con EAS
 

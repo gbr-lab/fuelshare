@@ -7,6 +7,11 @@ Leggere tutto prima di iniziare. I punti ⚠️ sono irreversibili se sbagliati.
 - [ ] ⚠️ `android.package` in `app.json` è definitivo: `com.github.gbrlab.fuelshare` (già impostato in `app.json`). NON cambiarlo mai più dopo la prima release pubblica.
 - [ ] ⚠️ Keystore: dopo il primo `eas build`, esegui `eas credentials`, seleziona Android → production e **scarica il keystore**. Salvalo in LUOGO SICURO (password manager + chiavetta). Se lo perdi, gli utenti non potranno MAI più aggiornare l'app: Android rifiuta aggiornamenti firmati con un certificato diverso. NON committarlo (è già nel .gitignore).
 
+## Cloud (una sola volta)
+
+- [ ] Segui `supabase/GUIDA-SETUP.md` e compila `src/config.js` (solo URL e chiave pubblica anon/publishable). ⚠️ Mai la chiave service_role/secret nel repository.
+- [ ] Prova registrazione con codice email, accesso da un secondo telefono, 2FA e recupero password prima di pubblicare.
+
 ## Ad ogni release
 
 1. [ ] Chiudi tutti i TODO aperti e verifica che `npx expo start -c` non dia errori.

@@ -1,12 +1,12 @@
 // Database locale SQLite — con migrazione automatica dalla Fase 1
 import * as SQLite from 'expo-sqlite';
-import { secureRandomCode, normalizeEmail } from '../utils/security';
+import { secureRandomCode, normalizeEmail, uuid } from '../utils/security';
 
 const db = SQLite.openDatabaseSync('fuelshare.db');
 
 // Esegue una modifica ignorando l'errore "già esistente" (utile per le migrazioni)
 function safe(sql, params = []) {
-  try { db.runSync(sql, params); } catch (e) { /* colonna/indice già presente */ }
+  try { db.runSync(sql, params); } catch { /* colonna/indice già presente */ }
 }
 
 export function initDatabase() {
@@ -111,6 +111,38 @@ export function initDatabase() {
   safe("ALTER TABLE users ADD COLUMN recovery_hash TEXT");
   safe("CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)");
   safe("CREATE INDEX IF NOT EXISTS idx_events_user ON auth_events(user_id)");
+  // ---- Migrazioni cloud (Supabase): identificatori globali e stato di sincronizzazione ----
+  safe("ALTER TABLE users ADD COLUMN cloud_id TEXT");
+  safe("ALTER TABLE vehicles ADD COLUMN uuid TEXT");
+  safe("ALTER TABLE vehicles ADD COLUMN dirty INTEGER NOT NULL DEFAULT 1");
+  safe("ALTER TABLE trips ADD COLUMN uuid TEXT");
+  safe("ALTER TABLE trips ADD COLUMN dirty INTEGER NOT NULL DEFAULT 1");
+  safe("ALTER TABLE refuels ADD COLUMN uuid TEXT");
+  safe("ALTER TABLE refuels ADD COLUMN dirty INTEGER NOT NULL DEFAULT 1");
+  safe("ALTER TABLE vehicle_members ADD COLUMN dirty INTEGER NOT NULL DEFAULT 1");
+  db.execSync(`
+    CREATE TABLE IF NOT EXISTS sync_tombstones (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      tbl TEXT NOT NULL,                      -- vehicles | trips | refuels
+      uuid TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS sync_state (
+      user_id INTEGER NOT NULL,
+      key TEXT NOT NULL,
+      value TEXT,
+      PRIMARY KEY (user_id, key)
+    );
+  `);
+  safe("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_cloud ON users(cloud_id) WHERE cloud_id IS NOT NULL");
+  safe("CREATE UNIQUE INDEX IF NOT EXISTS idx_vehicles_uuid ON vehicles(uuid) WHERE uuid IS NOT NULL");
+  safe("CREATE UNIQUE INDEX IF NOT EXISTS idx_trips_uuid ON trips(uuid) WHERE uuid IS NOT NULL");
+  safe("CREATE UNIQUE INDEX IF NOT EXISTS idx_refuels_uuid ON refuels(uuid) WHERE uuid IS NOT NULL");
+  for (const t of ['vehicles', 'trips', 'refuels']) {
+    for (const r of db.getAllSync(`SELECT id FROM ${t} WHERE uuid IS NULL`)) {
+      db.runSync(`UPDATE ${t} SET uuid = ? WHERE id = ?`, [uuid(), r.id]);
+    }
+  }
 
   // Retrocompatibilità: i veicoli Fase 1 diventano membri "owner" di se stessi
   const mc = db.getFirstSync('SELECT COUNT(*) AS c FROM vehicle_members');
@@ -144,7 +176,10 @@ export function initDatabase() {
 // L'hash della password non esce mai dal database verso la UI: usa publicUser()
 export function publicUser(u) {
   if (!u) return null;
-  return { id: u.id, name: u.name, email: u.email, created_at: u.created_at, has_recovery: !!u.recovery_hash };
+  return {
+    id: u.id, name: u.name, email: u.email, created_at: u.created_at,
+    has_recovery: !!u.recovery_hash, cloud_linked: !!u.cloud_id,
+  };
 }
 export function createUser(name, email, hash) {
   const res = db.runSync(
@@ -172,6 +207,51 @@ export function updateUserPassword(userId, newHash) {
 // Aggiorna l'hash (es. migrazione da SHA-256 a scrypt) senza toccare altro
 export function upgradePasswordHash(userId, newHash) {
   db.runSync('UPDATE users SET password_hash = ? WHERE id = ?', [newHash, userId]);
+}
+
+// ---------- ACCOUNT CLOUD ----------
+export function getUserByCloudId(cloudId) {
+  return db.getFirstSync('SELECT * FROM users WHERE cloud_id = ?', [cloudId]);
+}
+// Collega un utente locale a un account cloud. Se su questo telefono esiste già un "segnaposto" per
+// quell'account (perché condivideva un veicolo), i suoi dati vengono uniti all'utente.
+export function linkCloudId(userId, cloudId) {
+  const other = getUserByCloudId(cloudId);
+  if (other && other.id !== userId) {
+    if (other.password_hash !== '!') throw new Error('Questo account cloud è già collegato a un altro profilo su questo telefono.');
+    for (const t of ['trips', 'refuels']) db.runSync(`UPDATE ${t} SET user_id = ? WHERE user_id = ?`, [userId, other.id]);
+    db.runSync('DELETE FROM vehicle_members WHERE user_id = ? AND vehicle_id IN (SELECT vehicle_id FROM vehicle_members WHERE user_id = ?)', [other.id, userId]);
+    db.runSync('UPDATE vehicle_members SET user_id = ? WHERE user_id = ?', [userId, other.id]);
+    db.runSync('UPDATE vehicles SET user_owner_id = ? WHERE user_owner_id = ?', [userId, other.id]);
+    db.runSync('DELETE FROM users WHERE id = ?', [other.id]);
+  }
+  db.runSync('UPDATE users SET cloud_id = ? WHERE id = ?', [cloudId, userId]);
+  // tutto ciò che esiste già in locale va caricato al primo collegamento
+  for (const t of ['vehicles', 'trips', 'refuels', 'vehicle_members']) db.runSync(`UPDATE ${t} SET dirty = 1`);
+  db.runSync('DELETE FROM sync_state WHERE user_id = ?', [userId]);
+}
+export function unlinkCloudId(userId) {
+  db.runSync('UPDATE users SET cloud_id = NULL WHERE id = ?', [userId]);
+  db.runSync('DELETE FROM sync_state WHERE user_id = ?', [userId]);
+}
+// Utente "segnaposto" per chi condivide un veicolo ma non ha mai usato questo telefono
+export function ensureCloudUser(cloudId, name) {
+  const existing = getUserByCloudId(cloudId);
+  const clean = String(name || '').trim().slice(0, 60) || 'Utente';
+  if (existing) {
+    if (name && existing.name !== clean) db.runSync('UPDATE users SET name = ? WHERE id = ?', [clean, existing.id]);
+    return existing;
+  }
+  const row = createUser(clean, `${cloudId}@cloud.invalid`, '!'); // '!' non è un hash valido: nessun login possibile
+  db.runSync('UPDATE users SET cloud_id = ? WHERE id = ?', [cloudId, row.id]);
+  return getUserById(row.id);
+}
+// Un segnaposto diventa account reale (login cloud su questo telefono)
+export function promoteCloudUser(userId, name, email, hash) {
+  db.runSync(
+    'UPDATE users SET name = ?, email = ?, password_hash = ?, password_changed_at = ?, failed_attempts = 0, locked_until = 0 WHERE id = ?',
+    [name, normalizeEmail(email), hash, Date.now(), userId]);
+  return getUserById(userId);
 }
 
 export function setRecoveryHash(userId, hash) {
@@ -223,7 +303,12 @@ export function getAuthEvents(userId, limit = 10) {
 }
 
 // ---------- VEHICLES & MEMBERS ----------
-function deleteVehicleHard(vehicleId) {
+function addTombstone(tbl, id) {
+  const r = db.getFirstSync(`SELECT uuid FROM ${tbl} WHERE id = ?`, [id]);
+  if (r?.uuid) db.runSync('INSERT INTO sync_tombstones (tbl, uuid, created_at) VALUES (?,?,?)', [tbl, r.uuid, Date.now()]);
+}
+// Elimina un veicolo e i suoi dati SOLO su questo telefono (nessuna cancellazione nel cloud)
+export function deleteVehicleLocalOnly(vehicleId) {
   db.runSync('DELETE FROM trips WHERE vehicle_id = ?', [vehicleId]);
   db.runSync('DELETE FROM refuels WHERE vehicle_id = ?', [vehicleId]);
   db.runSync('DELETE FROM vehicle_members WHERE vehicle_id = ?', [vehicleId]);
@@ -232,9 +317,9 @@ function deleteVehicleHard(vehicleId) {
 
 export function createVehicle({ userOwnerId, modelId, name, fuelType, tankCapacity, declaredConsumption, kmInitial }) {
   const res = db.runSync(
-    `INSERT INTO vehicles (user_owner_id, model_id, name, fuel_type, tank_capacity, declared_consumption, corrected_consumption, km_initial)
-     VALUES (?,?,?,?,?,?,?,?)`,
-    [userOwnerId, modelId, name, fuelType, tankCapacity, declaredConsumption, declaredConsumption, kmInitial]
+    `INSERT INTO vehicles (user_owner_id, model_id, name, fuel_type, tank_capacity, declared_consumption, corrected_consumption, km_initial, uuid)
+     VALUES (?,?,?,?,?,?,?,?,?)`,
+    [userOwnerId, modelId, name, fuelType, tankCapacity, declaredConsumption, declaredConsumption, kmInitial, uuid()]
   );
   db.runSync('INSERT INTO vehicle_members (vehicle_id, user_id, role) VALUES (?,?,?)', [res.lastInsertRowId, userOwnerId, 'owner']);
   return db.getFirstSync('SELECT * FROM vehicles WHERE id = ?', [res.lastInsertRowId]);
@@ -257,11 +342,24 @@ function generateCode() {
 
 export function shareVehicle(vehicleId) {
   const v = db.getFirstSync('SELECT * FROM vehicles WHERE id = ?', [vehicleId]);
-  if (v.share_code) return v.share_code;
+  // i codici vecchi da 6 caratteri vengono sostituiti: il cloud accetta solo codici di almeno 8
+  if (v.share_code && v.share_code.length >= 8) {
+    if (!v.is_shared) db.runSync('UPDATE vehicles SET is_shared = 1, dirty = 1 WHERE id = ?', [vehicleId]);
+    return v.share_code;
+  }
   let code = generateCode();
   while (db.getFirstSync('SELECT id FROM vehicles WHERE share_code = ?', [code])) code = generateCode();
-  db.runSync("UPDATE vehicles SET share_code = ?, is_shared = 1 WHERE id = ?", [code, vehicleId]);
+  db.runSync("UPDATE vehicles SET share_code = ?, is_shared = 1, dirty = 1 WHERE id = ?", [code, vehicleId]);
   return code;
+}
+
+// I codici condivisione da 6 caratteri (fasi vecchie) vengono rigenerati da 8: il cloud li richiede
+export function rotateShortShareCodes() {
+  for (const v of db.getAllSync('SELECT id FROM vehicles WHERE share_code IS NOT NULL AND length(share_code) < 8')) {
+    let code = generateCode();
+    while (db.getFirstSync('SELECT id FROM vehicles WHERE share_code = ?', [code])) code = generateCode();
+    db.runSync('UPDATE vehicles SET share_code = ?, dirty = 1 WHERE id = ?', [code, v.id]);
+  }
 }
 
 export function joinVehicleByCode(code, userId) {
@@ -269,7 +367,7 @@ export function joinVehicleByCode(code, userId) {
   if (!v) throw new Error('Codice non valido.');
   const existing = db.getFirstSync('SELECT * FROM vehicle_members WHERE vehicle_id = ? AND user_id = ?', [v.id, userId]);
   if (existing) {
-    db.runSync('UPDATE vehicle_members SET removed_at = NULL WHERE vehicle_id = ? AND user_id = ?', [v.id, userId]);
+    db.runSync('UPDATE vehicle_members SET removed_at = NULL, dirty = 1 WHERE vehicle_id = ? AND user_id = ?', [v.id, userId]);
   } else {
     db.runSync("INSERT INTO vehicle_members (vehicle_id, user_id, role) VALUES (?,?, 'member')", [v.id, userId]);
   }
@@ -289,9 +387,10 @@ export function removeVehicle(vehicleId, userId) {
   const v = db.getFirstSync('SELECT * FROM vehicles WHERE id = ?', [vehicleId]);
   if (!v) return;
   if (!v.is_shared) {
-    deleteVehicleHard(vehicleId);
+    addTombstone('vehicles', vehicleId);
+    deleteVehicleLocalOnly(vehicleId);
   } else {
-    db.runSync("UPDATE vehicle_members SET removed_at = datetime('now') WHERE vehicle_id = ? AND user_id = ?", [vehicleId, userId]);
+    db.runSync("UPDATE vehicle_members SET removed_at = datetime('now'), dirty = 1 WHERE vehicle_id = ? AND user_id = ?", [vehicleId, userId]);
   }
 }
 
@@ -302,17 +401,18 @@ export function cleanupDeletedSharedVehicles() {
             SUM(CASE WHEN vm.removed_at IS NULL THEN 1 ELSE 0 END) AS active_count
      FROM vehicles v JOIN vehicle_members vm ON vm.vehicle_id = v.id
      WHERE v.is_shared = 1 GROUP BY v.id`);
-  const cutoff = new Date(Date.now() - 48 * 3600 * 1000).toISOString();
+  // stesso formato di removed_at ("AAAA-MM-GG HH:MM:SS", UTC): con l'ISO ("...T...") il confronto era sbagliato
+  const cutoff = new Date(Date.now() - 48 * 3600 * 1000).toISOString().slice(0, 19).replace('T', ' ');
   for (const r of rows) {
-    if (r.active_count === 0 && r.last_removal && r.last_removal < cutoff) deleteVehicleHard(r.id);
+    if (r.active_count === 0 && r.last_removal && r.last_removal < cutoff) deleteVehicleLocalOnly(r.id);
   }
 }
 
 // ---------- TRIPS ----------
 export function createTrip({ vehicleId, userId, date, kmStart, kmEnd, drivingMode }) {
   db.runSync(
-    'INSERT INTO trips (vehicle_id, user_id, date, km_start, km_end, distance, driving_mode) VALUES (?,?,?,?,?,?,?)',
-    [vehicleId, userId, date, kmStart, kmEnd, kmEnd - kmStart, drivingMode]);
+    'INSERT INTO trips (vehicle_id, user_id, date, km_start, km_end, distance, driving_mode, uuid) VALUES (?,?,?,?,?,?,?,?)',
+    [vehicleId, userId, date, kmStart, kmEnd, kmEnd - kmStart, drivingMode, uuid()]);
 }
 export function getTripsByVehicle(vehicleId) {
   return db.getAllSync(
@@ -321,14 +421,15 @@ export function getTripsByVehicle(vehicleId) {
 }
 export function deleteTripsByIds(ids) {
   if (!ids.length) return;
+  for (const id of ids) addTombstone('trips', id);
   db.runSync(`DELETE FROM trips WHERE id IN (${ids.map(() => '?').join(',')})`, ids);
 }
 
 // ---------- REFUELS ----------
 export function createRefuel({ vehicleId, userId, date, liters, kmOdometer, pricePerLiter }) {
   db.runSync(
-    'INSERT INTO refuels (vehicle_id, user_id, date, liters, km_odometer, price_per_liter) VALUES (?,?,?,?,?,?)',
-    [vehicleId, userId, date, liters, kmOdometer, pricePerLiter ?? null]);
+    'INSERT INTO refuels (vehicle_id, user_id, date, liters, km_odometer, price_per_liter, uuid) VALUES (?,?,?,?,?,?,?)',
+    [vehicleId, userId, date, liters, kmOdometer, pricePerLiter ?? null, uuid()]);
 
   // Correzione dinamica del consumo (media mobile 70/30)
   const prev = db.getFirstSync(
@@ -340,7 +441,7 @@ export function createRefuel({ vehicleId, userId, date, liters, kmOdometer, pric
       const vehicle = db.getFirstSync('SELECT * FROM vehicles WHERE id = ?', [vehicleId]);
       if (vehicle) {
         const corrected = vehicle.corrected_consumption * 0.7 + actual * 0.3;
-        db.runSync('UPDATE vehicles SET corrected_consumption = ? WHERE id = ?', [corrected, vehicleId]);
+        db.runSync('UPDATE vehicles SET corrected_consumption = ?, dirty = 1 WHERE id = ?', [corrected, vehicleId]);
       }
     }
   }
@@ -352,20 +453,23 @@ export function getRefuelsByVehicle(vehicleId) {
 }
 export function deleteRefuelsByIds(ids) {
   if (!ids.length) return;
+  for (const id of ids) addTombstone('refuels', id);
   db.runSync(`DELETE FROM refuels WHERE id IN (${ids.map(() => '?').join(',')})`, ids);
 }
 
 // ---------- IMPORT / CLEAR ----------
 export function clearAllUserData(userId) {
-  db.runSync('DELETE FROM trips WHERE user_id = ?', [userId]);
-  db.runSync('DELETE FROM refuels WHERE user_id = ?', [userId]);
+  for (const t of ['trips', 'refuels']) {
+    for (const r of db.getAllSync(`SELECT id FROM ${t} WHERE user_id = ?`, [userId])) addTombstone(t, r.id);
+    db.runSync(`DELETE FROM ${t} WHERE user_id = ?`, [userId]);
+  }
   const privates = db.getAllSync(
     `SELECT v.id FROM vehicles v JOIN vehicle_members vm ON vm.vehicle_id = v.id
      WHERE vm.user_id = ? AND v.is_shared = 0`, [userId]);
-  for (const p of privates) deleteVehicleHard(p.id);
-  // dagli shared non si cancella nulla: solo la propria membership
+  for (const p of privates) { addTombstone('vehicles', p.id); deleteVehicleLocalOnly(p.id); }
+  // dai veicoli condivisi non si cancella nulla: l'utente esce solo dalla propria lista
   db.runSync('DELETE FROM vehicle_members WHERE user_id = ? AND vehicle_id NOT IN (SELECT id FROM vehicles)', [userId]);
-  db.runSync('DELETE FROM vehicle_members WHERE user_id = ? AND role != ?', [userId, 'owner']);
+  db.runSync("UPDATE vehicle_members SET removed_at = COALESCE(removed_at, datetime('now')), dirty = 1 WHERE user_id = ? AND role != 'owner'", [userId]);
 }
 
 export function deleteUserAccount(userId) {
