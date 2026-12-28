@@ -15,6 +15,7 @@ import {
 import { AppProvider, useApp } from './src/context/AppContext';
 import { ThemeProvider, useTheme } from './src/context/ThemeContext';
 import { Text } from './src/components/Typo';
+import UpdateBanner from './src/components/UpdateBanner';
 import { fonts } from './src/theme';
 
 import LoginScreen from './src/screens/LoginScreen';
@@ -86,6 +87,8 @@ function MainTabs({ navigation }) {
           </View>
         ))}
       </PagerView>
+
+      <UpdateBanner />
 
       <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, 8) }]}>
         {TABS.map((t, i) => {

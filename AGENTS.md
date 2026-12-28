@@ -34,6 +34,7 @@ Non esistono script di lint né di typecheck (nessun TypeScript/ESLint configura
 - `src/utils/calc.js`: saldi in litri, compensazioni, statistiche mensili.
 - `src/utils/security.js`: hash password (scrypt), sessioni, codice di recupero, validazioni.
 - `src/utils/exporters.js`: export CSV/PDF e import CSV.
+- `src/updates/`: controllo e download degli aggiornamenti da GitHub Releases (`release.js` logica pura, `updater.js` parte nativa); interfaccia in `src/components/UpdateBanner.js`.
 - `src/config.js`: URL e chiave PUBBLICA (anon/publishable) di Supabase. Mai la service_role.
 - `src/cloud/supabase.js`: client (sessione cifrata); `cloud.js`: auth cloud (OTP email, TOTP, recupero); `sync.js`: push/pull SQLite ⇄ Supabase.
 - `supabase/schema.sql`: tabelle, RLS, funzioni (da eseguire nel SQL Editor); `supabase/GUIDA-SETUP.md`: setup gratuito; `SECURITY.md`: controlli e limiti.

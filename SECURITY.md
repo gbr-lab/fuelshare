@@ -20,6 +20,7 @@ Questo documento spiega **cosa fa l'app** rispetto a IAM, OWASP Authentication/S
 | Registro eventi | accessi riusciti/falliti, cambi password, collegamenti cloud (ultimi 50). |
 | Controllo accessi (IAM) | Row Level Security su ogni tabella, nessun accesso anonimo; si vede solo ciò dei veicoli di cui si è membri attivi; non si può cambiare il proprietario, né autore/veicolo di un viaggio; gli altri membri possono solo eliminare (non modificare) viaggi altrui; i ruoli si cambiano solo via funzioni controllate. |
 | Condivisione | codici da 8 caratteri casuali (~40 bit) con limite ai tentativi; i codici da 6 caratteri di versioni vecchie vengono rigenerati. |
+| Aggiornamenti | solo release stabili di `gbr-lab/fuelshare` via HTTPS; Android rifiuta un APK firmato con una chiave diversa. L'installazione richiede sempre la conferma dell'utente. |
 | Dati sul telefono | `allowBackup=false` (niente copia dei dati via backup Android), nessun log di segreti, nessun SDK di tracciamento. |
 | Chiavi | solo la chiave pubblica (anon/publishable) è nell'app; la service_role non deve mai comparire nel repository. |
 | Dipendenze | le segnalazioni di `npm audit` riguardano gli strumenti di sviluppo Expo (non finiscono nell'APK); **non** usare `npm audit fix --force`. |

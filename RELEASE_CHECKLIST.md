@@ -21,9 +21,14 @@ Leggere tutto prima di iniziare. I punti ⚠️ sono irreversibili se sbagliati.
 5. [ ] `git add -A && git commit -m "Release X.Y.Z" && git tag vX.Y.Z && git push origin main --tags`
 6. [ ] GitHub → Releases → Create release from tag `vX.Y.Z`:
      - Titolo: `FuelShare X.Y.Z`
-     - Allega `fuelshare-X.Y.Z.apk`
+     - Allega `fuelshare-X.Y.Z.apk` PRIMA di pubblicare. L'app trova l'aggiornamento solo se tag, nome del file e `version` in `app.json` coincidono.
+     - Non spuntare "pre-release": le pre-release non vengono proposte agli utenti.
      - Note: cosa c'è di nuovo / corretto (basta qualche riga onesta)
-7. [ ] Con Obtainium sul telefono, verifica che l'aggiornamento venga rilevato e installato (testa su un secondo telefono con la versione precedente, se puoi).
+7. [ ] Con l'app (versione precedente installata) e con Obtainium, verifica che l'aggiornamento venga rilevato e installato (testa su un secondo telefono con la versione precedente, se puoi).
+
+## Google Play
+
+Il permesso `REQUEST_INSTALL_PACKAGES` e l'aggiornamento da GitHub vanno rimossi prima di un'eventuale pubblicazione sul Play Store.
 
 ## Se qualcosa va male
 

@@ -18,9 +18,13 @@ Condividi i costi di carburante e manutenzione quando viaggi in gruppo con un ve
 
 ## Privacy
 
-Senza cloud, FuelShare non trasmette nulla: i dati restano nel telefono e l'unico modo per farli uscire è l'export CSV che avvii tu. Con un account cloud, email, nome, veicoli, viaggi e rifornimenti vengono salvati nel progetto Supabase di chi gestisce l'app, protetti da regole di accesso per veicolo (vedi [SECURITY.md](SECURITY.md)). Nessuna analitica, nessuna pubblicità, nessun SDK di tracciamento.
+Senza cloud, i tuoi dati restano nel telefono e l'unico modo per farli uscire è l'export CSV che avvii tu. L'app contatta GitHub per cercare gli aggiornamenti: GitHub vede l'indirizzo IP, non i dati. Con un account cloud, email, nome, veicoli, viaggi e rifornimenti vengono salvati nel progetto Supabase di chi gestisce l'app, protetti da regole di accesso per veicolo (vedi [SECURITY.md](SECURITY.md)). Nessuna analitica, nessuna pubblicità, nessun SDK di tracciamento.
 
 ## Installazione (utenti)
+
+### Aggiornamenti dall'app
+
+Dalla 1.1.0 l'app controlla da sola l'ultima release stabile. Su Wi-Fi la scarica subito, con i dati mobili chiede prima. Poi basta toccare **Installa** e confermare; la prima volta Android chiede di autorizzare FuelShare a installare app. Chi ha la 1.0.0 deve installare la 1.1.0 a mano.
 
 ### Con Obtainium (consigliato — aggiornamenti automatici)
 

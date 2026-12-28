@@ -13,6 +13,7 @@
     "android": {
       "package": "com.github.gbrlab.fuelshare",
       "versionCode": 2,
+      "permissions": ["android.permission.REQUEST_INSTALL_PACKAGES"],
       "adaptiveIcon": {
         "backgroundColor": "#FFFFFF",
         "foregroundImage": "./assets/android-icon-foreground.png",
